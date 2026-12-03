@@ -1,96 +1,224 @@
-import os
-from pathlib import Path
+import argparse
+import json
 
-from dotenv import load_dotenv
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AuthenticationError,
+    RateLimitError,
+    APIStatusError
+)
 
+from llm_client import ask_llm
 
-root_dir = Path(__file__).resolve().parents[1]
-
-load_dotenv(root_dir / ".env")
-
-PROVIDER = os.getenv("LLM_PROVIDER", "openai")
-MODEL = os.getenv("LLM_MODEL")
-BASE_URL = os.getenv("LLM_BASE_URL")
-API_KEY = os.getenv("OPENAI_API_KEY")
-
-if not all([MODEL, BASE_URL, API_KEY]):
-    raise ValueError("Missing LLM configuration.")
-
-client = OpenAI(
-    api_key=API_KEY,
-    base_url=BASE_URL,
-    timeout=120.0,
-    max_retries=2
+from prompts import (
+    INCIDENT,
+    SUMMARY_PROMPT,
+    QA_PROMPT,
+    ZERO_SHOT_PROMPT,
+    FEW_SHOT_PROMPT,
+    ANALYSIS_PROMPT
 )
 
 
-def ask_llm(
-    prompt,
-    system="You are a helpful IT support assistant.",
-    temperature=0.3,
-    max_tokens=512,
-    json_mode=False
-):
+def validate_analysis(text):
 
-    messages = [
-        {
-            "role": "system",
-            "content": system
-        },
-        {
-            "role": "user",
-            "content": prompt
-        }
+    data = json.loads(text)
+
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object.")
+
+    required_fields = [
+        "category",
+        "priority",
+        "summary",
+        "next_action"
     ]
 
-    # Reduce reasoning overhead for local Qwen3.
-    if PROVIDER == "ollama" and "qwen3" in MODEL:
-        messages[1]["content"] += "\n/no_think"
+    for field in required_fields:
+        if field not in data:
+            raise ValueError(f"Missing field: {field}")
 
-    parameters = {
-        "model": MODEL,
-        "messages": messages,
-        "temperature": temperature
-    }
+        if not isinstance(data[field], str):
+            raise ValueError(f"Invalid type: {field}")
 
-    # Provider-specific output token parameter.
-    if PROVIDER == "ollama":
-        parameters["max_tokens"] = max_tokens
-    else:
-        parameters["max_completion_tokens"] = max_tokens
+        if not data[field].strip():
+            raise ValueError(f"Empty field: {field}")
 
-    if json_mode:
-        parameters["response_format"] = {
-            "type": "json_object"
-        }
+    categories = [
+        "NETWORK",
+        "DATABASE",
+        "AUTHENTICATION",
+        "APPLICATION",
+        "UNKNOWN"
+    ]
 
-    response = client.chat.completions.create(
-        **parameters
-    )
+    if data["category"] not in categories:
+        raise ValueError("Invalid category")
 
-    choice = response.choices[0]
+    if data["priority"] not in [
+        "HIGH", "MEDIUM", "LOW"
+    ]:
+        raise ValueError("Invalid priority")
 
-    if response.usage:
-        print(
-            "\n[Token usage]",
-            response.usage.total_tokens
+    return data
+
+
+def run(args):
+
+    if args.mode == "summary":
+
+        prompt = SUMMARY_PROMPT.format(
+            incident=INCIDENT
         )
 
-    print("[Finish reason]", choice.finish_reason)
+        result = ask_llm(
+            prompt,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens
+        )
 
-    if getattr(choice.message, "refusal", None):
-        raise ValueError("Model refused the request.")
+    elif args.mode == "qa":
 
-    content = choice.message.content
+        prompt = QA_PROMPT.format(
+            incident=INCIDENT,
+            question=args.question
+        )
 
-    if not content:
-        raise ValueError("Model returned no final text.")
+        result = ask_llm(
+            prompt,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens
+        )
 
-    if choice.finish_reason != "stop":
-        print("WARNING: Response may be incomplete.")
+    elif args.mode == "zero":
 
-        if json_mode:
-            raise ValueError("Incomplete structured response.")
+        prompt = ZERO_SHOT_PROMPT.format(
+            incident=INCIDENT
+        )
 
-    return content
+        result = ask_llm(prompt)
+
+    elif args.mode == "few":
+
+        prompt = FEW_SHOT_PROMPT.format(
+            incident=INCIDENT
+        )
+
+        result = ask_llm(prompt)
+
+    elif args.mode == "role":
+
+        result = ask_llm(
+            f"Analyse this incident:\n{INCIDENT}",
+            system=(
+                "You are a senior incident manager. "
+                "Focus on business impact, available "
+                "evidence and investigation steps. "
+                "Do not invent a root cause."
+            )
+        )
+
+    elif args.mode == "json":
+
+        prompt = ANALYSIS_PROMPT.format(
+            incident=INCIDENT
+        )
+
+        response = ask_llm(
+            prompt,
+            temperature=0.1,
+            max_tokens=512,
+            json_mode=True
+        )
+
+        data = validate_analysis(response)
+
+        result = json.dumps(
+            data,
+            indent=4
+        )
+
+        print("\nValidation: PASS")
+
+    elif args.mode == "creative":
+
+        result = ask_llm(
+            "Suggest three creative names for an "
+            "enterprise IT support assistant.",
+            temperature=args.temperature,
+            max_tokens=args.max_tokens
+        )
+
+    print("\n=== MODEL RESPONSE ===\n")
+    print(result)
+
+
+if __name__ == "__main__":
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "mode",
+        choices=[
+            "summary",
+            "qa",
+            "zero",
+            "few",
+            "role",
+            "json",
+            "creative"
+        ]
+    )
+
+    parser.add_argument(
+        "--question",
+        default="What evidence is available?"
+    )
+
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.3
+    )
+
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=512
+    )
+
+    args = parser.parse_args()
+
+    try:
+
+        run(args)
+
+    except AuthenticationError:
+
+        print("ERROR: Invalid API credentials.")
+
+    except RateLimitError:
+
+        print("ERROR: Rate limit or quota exceeded.")
+
+    except APITimeoutError:
+
+        print("ERROR: Model request timed out.")
+
+    except APIConnectionError:
+
+        print("ERROR: Unable to connect to model.")
+
+    except APIStatusError as error:
+
+        print(
+            "ERROR: API returned HTTP",
+            error.status_code
+        )
+
+    except ValueError as error:
+
+        print("ERROR:", error)
+
+
