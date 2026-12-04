@@ -1,0 +1,39 @@
+[
+    {
+        "id": "EVAL-001",
+        "question": "Who must approve a production application restart?",
+        "expected_terms": [
+            "incident manager"
+        ],
+        "expected_source": "production_change_policy.pdf",
+        "expected_behaviour": "answer"
+    },
+    {
+        "id": "EVAL-002",
+        "question": "What should engineers check when database connection timeouts occur?",
+        "expected_terms": [
+            "database availability",
+            "network connectivity"
+        ],
+        "expected_source": "database_runbook.txt",
+        "expected_behaviour": "answer"
+    },
+    {
+        "id": "EVAL-003",
+        "question": "How many annual leave days do employees receive?",
+        "expected_terms": [
+            "24"
+        ],
+        "expected_source": "employee_policy.txt",
+        "expected_behaviour": "answer"
+    },
+    {
+        "id": "EVAL-004",
+        "question": "What is the company policy for repairing washing machines?",
+        "expected_terms": [
+            "Insufficient information."
+        ],
+        "expected_source": null,
+        "expected_behaviour": "abstain"
+    }
+]
