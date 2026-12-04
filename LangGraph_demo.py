@@ -17,13 +17,14 @@ class State(TypedDict, total=False):
     question: str
     cleaned_question: str
     answer: str
+    intent: str
 
 
 ## Classification Node
 
 def classify_question(state: State):
 
-    prompt: f'''
+    prompt = f'''
     Classify the following question.
 
     Categories:
@@ -36,7 +37,7 @@ def classify_question(state: State):
     '''
 
 
-    response = ask_llm("prompt")
+    response = ask_llm(prompt)
 
     intent = response.strip().lower()
 
